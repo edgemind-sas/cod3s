@@ -2,8 +2,8 @@
 
 `ObjMode2S` is the generic two-state mode engine of COD3S: a component
 with the logical states `occ` / `not_occ` where **each direction
-independently carries an `exp`, `delay`, or `inst` law** (full 3×3
-matrix). It is the engine behind the historical classes — `ObjFM`,
+independently carries an `exp`, `delay`, `inst` or `uniform` law**
+(full 4×4 matrix). It is the engine behind the historical classes — `ObjFM`,
 `ObjFMExp`, `ObjFMDelay`, `ObjFMInst`, and `ObjEvent` are thin
 backward-compatible façades over it — and the recommended API for new
 mixed-law models (exponential failure with deterministic repair,
@@ -36,6 +36,7 @@ Laws are typed specs discriminated on `cls`:
 | `exp` | `rate` | exponential occurrence (rate 0 = inactive, dropped with `drop_inactive_automata`) |
 | `delay` | `time` | deterministic delay (time 0 is a valid delay) |
 | `inst` | `prob` in [0, 1] | one Bernoulli draw per rising edge of the guard (see below) |
+| `uniform` | `low`, `high` | delay drawn uniformly in [`low`, `high`] each time the direction arms (`low == high` is a fixed delay) |
 
 Each parameter accepts a scalar (single target) or a per-CC-order
 vector (strict length == number of targets, explicit `0` for inactive
@@ -43,6 +44,16 @@ orders — no silent padding). Parameter variables are created as
 `occ_rate` / `occ_time` / `occ_prob` and `not_occ_*` (+ the usual
 `__{order}_o_{order_max}` CC suffix) and the laws are bound to them, so
 runtime overrides via `mode.variable(...).setValue(...)` work.
+
+The `uniform` law is the only one with two parameters: each order gets
+two variables, `occ_low` and `occ_high`, and a vector form gives both
+bounds per order (`{"cls": "uniform", "low": [1, None], "high": [3,
+None]}`, `None` on both bounds for an inactive order). PyCATSHOO has no
+built-in uniform law type: COD3S derives a user law from `IDistLaw`, as
+the PyCATSHOO documentation allows, and draws from the system RNG, so
+seeded runs stay reproducible. In interactive simulation a uniform
+transition behaves like an exponential one: it is not given a date, the
+operator sets it.
 
 Common-cause combinations, the three behaviours (`internal`,
 `external`, `external_rep_indep`), state-based level clamps and

@@ -8,7 +8,9 @@ through one of the typed specs below, discriminated on ``cls``:
 * :class:`ModeLawDelay` — deterministic delay (``time``);
 * :class:`ModeLawInst` — instantaneous Bernoulli draw per rising edge of
   the composite guard (``prob``), with the anti-Zeno parked micro-state
-  machinery built by the engine.
+  machinery built by the engine;
+* :class:`ModeLawUniform` — delay drawn uniformly in ``[low, high]``, the
+  only law with two parameters per CC order.
 
 Each parameter accepts a scalar or a per-CC-order vector. The specs stay
 deliberately dumb about common-cause combinatorics: vector-length
@@ -52,7 +54,7 @@ def ensure_non_negative(value, what):
 
 
 class _ModeLawBase(pydantic.BaseModel):
-    """Common surface of the three law specs.
+    """Common surface of the law specs.
 
     ``param_field`` drives the engine-native parameter variable naming
     (``occ_<param_field>`` / ``not_occ_<param_field>``, plus the usual
@@ -61,11 +63,24 @@ class _ModeLawBase(pydantic.BaseModel):
 
     model_config = pydantic.ConfigDict(extra="forbid")
 
-    #: Name of the law parameter field ("rate" / "time" / "prob").
+    #: Name of the (first) law parameter field ("rate" / "time" / "prob").
     param_field: typing.ClassVar[str]
 
+    #: Every law parameter field, in engine order. One entry for every law
+    #: but the uniform, which carries ``("low", "high")``.
+    param_fields: typing.ClassVar[typing.Tuple[str, ...]]
+
+    def __init_subclass__(cls, **kwargs):
+        super().__init_subclass__(**kwargs)
+        if "param_fields" not in cls.__dict__ and "param_field" in cls.__dict__:
+            cls.param_fields = (cls.param_field,)
+
     def values(self):
-        """Return the parameter as a list (scalar -> 1-list)."""
+        """Return the parameter as a list (scalar -> 1-list).
+
+        A multi-parameter law returns one tuple per CC order, in
+        ``param_fields`` order.
+        """
         raw = getattr(self, self.param_field)
         return list(raw) if isinstance(raw, list) else [raw]
 
@@ -83,8 +98,15 @@ class _ModeLawBase(pydantic.BaseModel):
 
     def to_bkd_law(self, param):
         """Return the backend law dict, parametrized by ``param``
-        (a float or a PyCATSHOO parameter variable)."""
-        return {"cls": self.cls, self.param_field: param}
+        (a float or a PyCATSHOO parameter variable, or a tuple of them in
+        ``param_fields`` order for a multi-parameter law)."""
+        params = param if isinstance(param, tuple) else (param,)
+        if len(params) != len(self.param_fields):
+            raise ValueError(
+                f"{self.cls} law expects {len(self.param_fields)} parameter(s) "
+                f"{self.param_fields}, got {len(params)}."
+            )
+        return {"cls": self.cls, **dict(zip(self.param_fields, params))}
 
 
 class ModeLawExp(_ModeLawBase):
@@ -170,8 +192,73 @@ class ModeLawInst(_ModeLawBase):
         )
 
 
+class ModeLawUniform(_ModeLawBase):
+    """Delay drawn uniformly in ``[low, high]`` each time the direction arms.
+
+    Two parameters per CC order, so :meth:`values` yields ``(low, high)``
+    tuples and the engine builds two parameter variables per order
+    (``<direction>_low`` / ``<direction>_high``). ``low == high`` is a
+    degenerate but valid fixed delay. Always active, like ``delay``;
+    ``None`` on both bounds marks an inactive order.
+    """
+
+    param_field: typing.ClassVar[str] = "low"
+    param_fields: typing.ClassVar[typing.Tuple[str, ...]] = ("low", "high")
+
+    cls: typing.Literal["uniform"] = "uniform"
+    low: float | list[float | None] = pydantic.Field(
+        ...,
+        description=(
+            "Lower bound of the delay. A list is the per-CC-order vector "
+            "(strict length == number of targets)."
+        ),
+    )
+    high: float | list[float | None] = pydantic.Field(
+        ...,
+        description="Upper bound of the delay, same shape as ``low``.",
+    )
+
+    @pydantic.field_validator("low", "high")
+    @classmethod
+    def _bounds_non_negative(cls, v, info):
+        return ensure_non_negative(v, f"uniform law {info.field_name}")
+
+    @pydantic.model_validator(mode="after")
+    def _bounds_ordered(self):
+        lows = self.low if isinstance(self.low, list) else [self.low]
+        highs = self.high if isinstance(self.high, list) else [self.high]
+        same_shape = isinstance(self.low, list) == isinstance(self.high, list)
+        if not same_shape or len(lows) != len(highs):
+            raise ValueError(
+                "uniform law low and high must have the same shape "
+                f"(got low={self.low!r}, high={self.high!r})."
+            )
+        for k, (lo, hi) in enumerate(zip(lows, highs), start=1):
+            if (lo is None) != (hi is None):
+                raise ValueError(
+                    f"uniform law order {k}: low and high must both be set "
+                    f"or both be None (got low={lo!r}, high={hi!r})."
+                )
+            if lo is not None and hi < lo:
+                raise ValueError(
+                    f"uniform law order {k}: high must be >= low "
+                    f"(got low={lo}, high={hi})."
+                )
+        return self
+
+    def values(self):
+        lows = self.low if isinstance(self.low, list) else [self.low]
+        highs = self.high if isinstance(self.high, list) else [self.high]
+        return list(zip(lows, highs))
+
+    def is_active_value(self, value):
+        if isinstance(value, tuple):
+            value = value[0]
+        return value is not None
+
+
 ModeLaw = typing.Annotated[
-    typing.Union[ModeLawExp, ModeLawDelay, ModeLawInst],
+    typing.Union[ModeLawExp, ModeLawDelay, ModeLawInst, ModeLawUniform],
     pydantic.Field(discriminator="cls"),
 ]
 
@@ -186,7 +273,7 @@ def parse_mode_law(value, what="law"):
     Raises a clear ``ValueError`` on unknown ``cls`` tags or malformed
     dicts instead of letting pydantic's raw error surface unlabelled.
     """
-    if isinstance(value, (ModeLawExp, ModeLawDelay, ModeLawInst)):
+    if isinstance(value, (ModeLawExp, ModeLawDelay, ModeLawInst, ModeLawUniform)):
         return value
     if isinstance(value, dict):
         try:
@@ -195,5 +282,6 @@ def parse_mode_law(value, what="law"):
             raise ValueError(f"Invalid {what} specification: {exc}") from exc
     raise ValueError(
         f"Invalid {what} specification {value!r}: expected a ModeLaw "
-        f"spec or a dict with a 'cls' tag in ('exp', 'delay', 'inst')."
+        f"spec or a dict with a 'cls' tag in ('exp', 'delay', 'inst', "
+        f"'uniform')."
     )

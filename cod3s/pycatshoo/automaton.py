@@ -308,6 +308,10 @@ class PycOccurrenceDistribution(OccurrenceDistributionModel):
             dist = DelayOccDistribution(time=pyc_occ_law.parameter(0))
         elif pyc_occ_law.name() == "exp":
             dist = ExpOccDistribution(rate=pyc_occ_law.parameter(0))
+        elif pyc_occ_law.name() == UNIFORM_LAW_NAME:
+            dist = UniformOccDistribution(
+                low=pyc_occ_law.parameter(0), high=pyc_occ_law.parameter(1)
+            )
         elif pyc_occ_law.name() == "inst":
             if pyc_occ_law.nbParam() >= 1:
                 probs = [pyc_occ_law.parameter(i) for i in range(pyc_occ_law.nbParam())]
@@ -355,6 +359,95 @@ class ExpOccDistribution(PycOccurrenceDistribution):
 
     def __str__(self):
         return f"exp({self.rate})"
+
+
+#: Name reported by the uniform law object, read back by ``from_bkd``.
+UNIFORM_LAW_NAME = "uniform"
+
+
+class _UniformDistLaw(pyc.IDistLaw):
+    """User-defined PyCATSHOO law: delay drawn uniformly in [low, high].
+
+    PyCATSHOO ships no uniform law type; its public documentation (Getting
+    started, ``setDistLaw``) lets the user derive ``IDistLaw`` instead. The
+    surface used here was measured on the distributed 1.4.1.0 build:
+
+    * every parameter slot must be bound with ``setParameter`` before the
+      simulation starts, otherwise ``simulate()`` fails on an unbound
+      reference;
+    * a slot accepts a float or a ``t_double`` variable, so a study can
+      drive the bounds like any other law parameter;
+    * ``delay()`` is called once each time the transition is armed, and is
+      expected to return the delay from that instant.
+
+    The draw uses the system RNG, so a seeded run stays reproducible.
+    """
+
+    def __init__(self, comp_bkd, low, high):
+        pyc.IDistLaw.__init__(self, comp_bkd)
+        self._comp = comp_bkd
+        self.setParameter(low, 0)
+        self.setParameter(high, 1)
+
+    def name(self):
+        return UNIFORM_LAW_NAME
+
+    def delay(self, *args):
+        return self._comp.system().RNG().uniform(self.parameter(0), self.parameter(1))
+
+    def distribution(self, t):
+        low, high = self.parameter(0), self.parameter(1)
+        if t < low:
+            return 0.0
+        if t >= high:
+            return 1.0
+        return (t - low) / (high - low)
+
+    def density(self, t):
+        low, high = self.parameter(0), self.parameter(1)
+        if high <= low or not (low <= t <= high):
+            return 0.0
+        return 1.0 / (high - low)
+
+
+class UniformOccDistribution(PycOccurrenceDistribution):
+    """Delay drawn uniformly in ``[low, high]`` each time the transition arms."""
+
+    is_occ_time_deterministic: typing.ClassVar[bool] = False
+
+    low: typing.Any = pydantic.Field(
+        0, description="Lower bound of the delay (could be a variable)"
+    )
+    high: typing.Any = pydantic.Field(
+        0, description="Upper bound of the delay (could be a variable)"
+    )
+
+    @pydantic.model_validator(mode="after")
+    def _check_bounds(self):
+        # Variables are only checked once bound to numbers by the engine.
+        if isinstance(self.low, (int, float)) and isinstance(self.high, (int, float)):
+            if self.low < 0:
+                raise ValueError(f"uniform law low must be >= 0, got {self.low}")
+            if self.high < self.low:
+                raise ValueError(
+                    f"uniform law high must be >= low, got low={self.low}, "
+                    f"high={self.high}"
+                )
+        return self
+
+    def to_bkd(self, comp_bkd):
+        law = _UniformDistLaw(comp_bkd, self.low, self.high)
+        # The engine holds a bare pointer to the law: the Python object must
+        # outlive the transition, so the component keeps it.
+        keep = getattr(comp_bkd, "_cod3s_user_laws", None)
+        if keep is None:
+            keep = []
+            comp_bkd._cod3s_user_laws = keep
+        keep.append(law)
+        return law
+
+    def __str__(self):
+        return f"uniform({self.low}, {self.high})"
 
 
 class InstOccDistribution(PycOccurrenceDistribution):

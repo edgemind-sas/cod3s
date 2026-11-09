@@ -1869,7 +1869,7 @@ class ObjMode2S(FmWiringMixin, PycComponent):
             return current
         law = self._direction_law(direction)
         if law is not None:
-            return [f"{direction}_{law.param_field}"]
+            return [f"{direction}_{field}" for field in law.param_fields]
         return current
 
     def _default_direction_params(self, direction):
@@ -1937,11 +1937,19 @@ class ObjMode2S(FmWiringMixin, PycComponent):
         return law.is_active_value(params[param_names[0]].value())
 
     def _direction_law_bkd(self, direction, params):
-        """Return the backend law dict of ``direction`` for one order."""
+        """Return the backend law dict of ``direction`` for one order.
+
+        A multi-parameter law (uniform) receives its variables as a tuple,
+        in ``param_fields`` order.
+        """
         law = self._require_direction_law(direction)
         param_names = (
             self.occ_param_name if direction == "occ" else self.not_occ_param_name
         )
+        if len(law.param_fields) > 1:
+            return law.to_bkd_law(
+                tuple(params[name] for name in param_names[: len(law.param_fields)])
+            )
         return law.to_bkd_law(params[param_names[0]])
 
     def _direction_cond(self, direction, target_comps, param=None, **kwrds):
