@@ -9,7 +9,9 @@ from .automaton import PycAutomaton
 from .common import prepare_attr_tree, sanitize_cond_format
 from .fm_wiring import (
     FmWiringMixin,
+    HeldEffectArbiter,
     cc_comb_suffix,
+    held_effect_writers,
     order_param_name,
     same_face_level_pulse_overlap,
 )
@@ -919,6 +921,19 @@ class ObjMode2S(FmWiringMixin, PycComponent):
     failure/repair vocabulary — the façade layer owns that mapping.
     ``self.fm_name`` is kept as a plain read alias of ``mode_name`` for
     duck-typed tooling (sequence discovery, wiring labels).
+
+    ``effects_priority`` (int, optional) ranks the held effects
+    (``occ_effects`` and ``not_occ_effects``) of the mode against those
+    of other modes writing the same variable of the same target. Such a
+    variable is written by one arbiter
+    (:class:`~cod3s.pycatshoo.fm_wiring.HeldEffectArbiter`): the value of
+    the active writer of highest rank applies, recomputed at every
+    occurrence and every repair, and nothing is written while no writer
+    is active. Construction refuses two different values at the same
+    rank, and a variable held both by ranked modes and by a mode without
+    ``effects_priority``. The one-shot ``*_effects_trans`` are not held
+    writers. Without ``effects_priority`` the mode is wired exactly as
+    before.
     """
 
     VALID_BEHAVIOURS = ("internal", "external", "external_rep_indep")
@@ -974,6 +989,7 @@ class ObjMode2S(FmWiringMixin, PycComponent):
         cond_inner_logic=all,
         cond_outer_logic=any,
         step=None,
+        effects_priority=None,
         fm_name=None,
         failure_cond=None,
         **kwargs,
@@ -1047,6 +1063,9 @@ class ObjMode2S(FmWiringMixin, PycComponent):
         # silent no-op of the ObjFM façade.
         self._self_hosted = targets is None
 
+        if effects_priority is not None:
+            self._validate_effects_priority(mode_name, effects_priority, step)
+
         # Normalise mutable-default sentinels.
         if targets is None:
             targets = []
@@ -1084,6 +1103,7 @@ class ObjMode2S(FmWiringMixin, PycComponent):
             comp_name = f"{self.target_name}__{self.mode_name}"
 
         super().__init__(comp_name, **kwargs)
+        self.effects_priority = effects_priority
 
         order_max = len(self.targets)
 
@@ -1205,6 +1225,9 @@ class ObjMode2S(FmWiringMixin, PycComponent):
         # target BEFORE creating any variable or automaton, so a typo on
         # one target fails cleanly instead of leaving a half-built mode.
         self._dry_run_resolve_effects()
+        # Held writers of each target variable, recorded (and their
+        # conflicts refused) before anything is built.
+        self._arbiter_entries = self._declare_held_writers()
 
         if self._self_hosted:
             self.occ_param_name = []
@@ -1346,9 +1369,15 @@ class ObjMode2S(FmWiringMixin, PycComponent):
             self._writers_per_target(kept_order_ids, order_max) > 1
         )
         shared_clamps = self.shared_target_clamps
+        # Ranked held effects go to the per-variable arbiters, never to
+        # the combination automata nor to the target mirrors.
+        arbitrated = self.effects_priority is not None
         # (automaton, occ state) pairs of the combinations covering each
         # target, for the shared clamps.
         covering_automata: dict[str, list[tuple]] = {t: [] for t in self.targets}
+        # (automaton, logical occ states) of the combinations covering
+        # each target, for the arbiters (internal behaviour).
+        arbitrated_covering: dict[str, list[tuple]] = {t: [] for t in self.targets}
 
         for order, occ_var_params_cur, not_occ_var_params_cur in kept_orders:
 
@@ -1378,9 +1407,10 @@ class ObjMode2S(FmWiringMixin, PycComponent):
                         for idx in target_set_idx
                     ]
                     not_occ_effects_cur = []
-                elif shared_clamps:
-                    # internal, overlapping combinations: held effects wired
-                    # per target after the loop, none on the combinations.
+                elif shared_clamps or arbitrated:
+                    # internal, overlapping combinations or ranked effects:
+                    # held effects wired per target after the loop, none
+                    # on the combinations.
                     occ_effects_cur = []
                     not_occ_effects_cur = []
                 else:  # internal behaviour, one combination per target
@@ -1576,7 +1606,18 @@ class ObjMode2S(FmWiringMixin, PycComponent):
                         not_occ_effects_trans=not_occ_effects_trans_cur,
                     )
 
-                if shared_clamps:
+                if arbitrated and self.behaviour == "internal":
+                    # Logically in occ: the occ state, and the parked
+                    # micro-state of a failed inst return draw.
+                    occ_logical = [occ_state_name_cur]
+                    parked = f"{self._parked_state_name('not_occ')}{cc_suffix_cur}"
+                    if parked in {st.name for st in aut.states}:
+                        occ_logical.append(parked)
+                    for idx in target_set_idx:
+                        arbitrated_covering[self.targets[idx]].append(
+                            (aut, occ_logical)
+                        )
+                elif shared_clamps:
                     for idx in target_set_idx:
                         covering_automata[self.targets[idx]].append(
                             (aut, occ_state_name_cur)
@@ -1590,7 +1631,10 @@ class ObjMode2S(FmWiringMixin, PycComponent):
                             (aut, occ_state_name_cur)
                         )
 
-        if shared_clamps:
+        if arbitrated and self.behaviour == "internal":
+            for target_name_cur, covering in arbitrated_covering.items():
+                self._bind_arbiter_entries(target_name_cur, covering)
+        elif shared_clamps:
             for target_name_cur, covering in covering_automata.items():
                 self._wire_shared_target_clamp(target_name_cur, covering)
 
@@ -1655,10 +1699,20 @@ class ObjMode2S(FmWiringMixin, PycComponent):
                 self._build_target_automaton(
                     target_name_cur,
                     target_return_law,
-                    occ_effects=self.occ_effects,
-                    not_occ_effects=self.not_occ_effects,
+                    occ_effects={} if arbitrated else self.occ_effects,
+                    not_occ_effects={} if arbitrated else self.not_occ_effects,
                 )
                 self._wire_target_transition_effects(target_name_cur)
+                if arbitrated:
+                    mirror = (
+                        self.system()
+                        .component(target_name_cur)
+                        .automata_d[self.mode_name]
+                    )
+                    self._bind_arbiter_entries(
+                        target_name_cur,
+                        [(mirror, [f"{self.mode_name}__{self.occ_state}"])],
+                    )
 
     # ------------------------------------------------------------------
     # Template hooks — native (law-spec-driven) default implementations.
@@ -2239,6 +2293,150 @@ class ObjMode2S(FmWiringMixin, PycComponent):
                 target_comp, target_name, self.not_occ_effects, kind="repair_effects"
             ),
         )
+
+    # ------------------------------------------------------------------
+    # Ranked held effects (effects_priority)
+    # ------------------------------------------------------------------
+
+    def _validate_effects_priority(self, mode_name, effects_priority, step):
+        """Refuse an ``effects_priority`` the engine would not honour."""
+        if isinstance(effects_priority, bool) or not isinstance(effects_priority, int):
+            raise TypeError(
+                f"Mode {mode_name!r}: effects_priority must be an integer, "
+                f"got {effects_priority!r}."
+            )
+        if not self._engine_strict_kwargs:
+            # The façades resolve and wire their effects through their own
+            # historical hooks, which the arbiter does not reach.
+            raise ValueError(
+                f"Mode {mode_name!r}: effects_priority is an ObjMode2S engine "
+                f"field; {type(self).__name__} wires its effects through the "
+                f"historical ObjFM hooks. Declare the mode as ObjMode2S."
+            )
+        if self._self_hosted:
+            raise ValueError(
+                f"Mode {mode_name!r}: effects_priority ranks the effects a mode "
+                f"holds on its targets; a self-hosted mode (targets=None) has "
+                f"none."
+            )
+        if step is not None:
+            raise ValueError(
+                f"Mode {mode_name!r}: effects_priority cannot be combined with "
+                f"step: the arbiter of a variable is shared between modes and "
+                f"is not attached to a step."
+            )
+
+    def _held_effect_records(self, target_comp, target_name, strict):
+        """``(face, records)`` of the held effects of this mode on a target.
+
+        ``strict`` resolves every variable by exact name and raises on a
+        miss; otherwise the names that are not variables of the target
+        (patterns resolved by a façade's own hooks) are skipped.
+        """
+        faces = (
+            ("occ", self.occ_effects, "failure_effects"),
+            ("not_occ", self.not_occ_effects, "repair_effects"),
+        )
+        result = []
+        for face, effects, kind in faces:
+            if strict:
+                records = self._resolve_target_effects(
+                    target_comp, target_name, effects, kind=kind
+                )
+            else:
+                records = []
+                for var, value in (effects or {}).items():
+                    try:
+                        records += self._resolve_target_effects(
+                            target_comp, target_name, {var: value}, kind=kind
+                        )
+                    except ValueError:
+                        continue
+            result.append((face, records))
+        return result
+
+    def _declare_held_writers(self):
+        """Record this mode as a held writer of its targets' variables.
+
+        Runs before any automaton is built. A ranked mode records one
+        arbiter entry per held value, so two different values at the same
+        rank are refused (:meth:`HeldEffectArbiter.add_entry`); a mode
+        without ``effects_priority`` records itself as a direct writer.
+        A variable may not have both kinds of writers: the direct clamp
+        would fight the arbiter exactly as two clamps fight each other.
+        The one-shot ``*_effects_trans`` are not held writers.
+
+        Returns ``{target_name: [entry, ...]}`` for a ranked mode, whose
+        activity predicates :meth:`_bind_arbiter_entries` binds once the
+        automata exist.
+        """
+        entries: dict[str, list] = {}
+        if self._self_hosted:
+            return entries
+        arbitrated = self.effects_priority is not None
+        label = self.mode_name
+        for target_name in self.targets:
+            target_comp = self.system().component(target_name)
+            entries[target_name] = []
+            for face, records in self._held_effect_records(
+                target_comp, target_name, strict=arbitrated
+            ):
+                for elt in records:
+                    writers = held_effect_writers(target_comp, elt["var"])
+                    if arbitrated:
+                        if writers["direct"]:
+                            self._raise_mixed_writers(elt["var"], writers["direct"][0])
+                        if writers["arbiter"] is None:
+                            writers["arbiter"] = HeldEffectArbiter(
+                                target_comp, elt["var"]
+                            )
+                        entry = writers["arbiter"].add_entry(
+                            self, label, self.effects_priority, elt["value"], face
+                        )
+                        entries[target_name].append((writers["arbiter"], entry))
+                    else:
+                        arbiter = writers["arbiter"]
+                        if arbiter is not None and arbiter.entries:
+                            self._raise_mixed_writers(
+                                elt["var"], arbiter.entries[0]["owner_label"]
+                            )
+                        writers["direct"].append(label)
+        return entries
+
+    def _raise_mixed_writers(self, var, other_label):
+        raise ValueError(
+            f"Variable {var.name()!r}: mode {self.mode_name!r} and mode "
+            f"{other_label!r} both hold a value on it, one with "
+            f"effects_priority and the other without. Their clamps would "
+            f"fight each other: declare effects_priority on both."
+        )
+
+    def _bind_arbiter_entries(self, target_name, covering):
+        """Bind the activity of this mode's arbiter entries on a target.
+
+        ``covering``: ``(automaton, logical occ state names)`` of the
+        automata deciding the target's state for this mode (the
+        combinations covering it in ``internal``, the target mirror in
+        the external behaviours). The ``occ`` entries are active while
+        one of them is logically in ``occ``, the ``not_occ`` entries
+        while none is: the single-target semantics, as the shared clamp.
+        """
+        occ_st_bkds = [
+            aut.get_state_by_name(name)._bkd
+            for aut, names in covering
+            for name in names
+        ]
+
+        def in_occ():
+            return any(st.isActive() for st in occ_st_bkds)
+
+        def at_rest():
+            return not in_occ()
+
+        for arbiter, entry in self._arbiter_entries.get(target_name, []):
+            entry["is_active"] = in_occ if entry["face"] == "occ" else at_rest
+            for aut, _ in covering:
+                arbiter.watch(aut)
 
     # ------------------------------------------------------------------
     # Automaton builders

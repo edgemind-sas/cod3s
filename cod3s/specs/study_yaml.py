@@ -352,7 +352,13 @@ class ObjFMGenericSpec(FailureModeBaseSpec):
     ``failure_param_name`` / ``repair_param_name`` explicitly to
     match the subclass's parameter shape.
 
-    Subclass-specific kwargs pass through via ``extra="allow"``.
+    Subclass-specific kwargs pass through via ``extra="allow"``. For
+    ``cls: ObjMode2S`` this carries the engine fields, among which
+    ``effects_priority`` (int): the rank of the mode's held effects
+    against the other modes writing the same target variable (see
+    :class:`cod3s.ObjMode2S`). It is not a declared field, so it only
+    reaches the constructor when set; a cod3s older than 1.25.0 refuses
+    it through its strict constructor instead of ignoring it.
     """
 
     model_config = pydantic.ConfigDict(extra="allow")

@@ -96,6 +96,108 @@ def same_face_level_pulse_overlap(
     return sorted(occ_overlap | not_occ_overlap)
 
 
+class HeldEffectArbiter:
+    """Single writer of one target variable held by several ranked modes.
+
+    Two modes holding different values on one variable through their own
+    clamps wake each other up forever: the fixpoint never converges and
+    ``stepForward`` never returns. Modes that declare an
+    ``effects_priority`` hand their held effects to the arbiter of the
+    (target component, variable) pair instead. Its ONE sensitive method
+    writes the value of the active entry of highest rank, and writes
+    nothing when no entry is active, so a reinitialised variable falls
+    back to its initial value and a one-shot hand-back written at a
+    repair edge stays until an entry becomes active again.
+
+    The method is registered on the variable (a write from elsewhere,
+    such as a hand-back pulse or a reinitialisation, wakes it up), as a
+    start method of the target, and on every automaton whose states
+    decide an entry (:meth:`watch`).
+
+    Entries are recorded at construction time (:meth:`add_entry`), before
+    any automaton exists, so that the conflicts are refused before
+    anything is built; their activity predicate is bound once the
+    automata are built (:meth:`watch`). Two entries of distinct owners at
+    the same rank must hold the same value: the rank alone could not
+    decide between them. Two entries of one owner (its ``occ`` and
+    ``not_occ`` faces) are never active together.
+    """
+
+    def __init__(self, target_comp, var):
+        self.var = var
+        self.entries = []
+        self.method_name = f"arbiter__{target_comp.name()}_{var.basename()}"
+        self._watched = set()
+
+        def arbitrate():
+            best = None
+            for entry in self.entries:
+                is_active = entry["is_active"]
+                if is_active is not None and is_active():
+                    if best is None or entry["rank"] > best["rank"]:
+                        best = entry
+            if best is not None and var.value() != best["value"]:
+                var.setValue(best["value"])
+
+        self.method = arbitrate
+        var.addSensitiveMethod(self.method_name, arbitrate)
+        target_comp.addStartMethod(self.method_name, arbitrate)
+
+    def add_entry(self, owner, owner_label, rank, value, face):
+        """Record a held value of ``owner`` at ``rank``; returns the entry.
+
+        Raises ``ValueError`` when another owner already holds a different
+        value at the same rank.
+        """
+        for other in self.entries:
+            if (
+                other["owner"] is not owner
+                and other["rank"] == rank
+                and other["value"] != value
+            ):
+                raise ValueError(
+                    f"Variable {self.var.name()!r}: modes "
+                    f"{other['owner_label']!r} and {owner_label!r} hold "
+                    f"different values ({other['value']!r} and {value!r}) at "
+                    f"the same effects_priority {rank}. The rank cannot decide "
+                    f"between them: give them different ranks or the same "
+                    f"value."
+                )
+        entry = {
+            "owner": owner,
+            "owner_label": owner_label,
+            "rank": rank,
+            "value": value,
+            "face": face,
+            "is_active": None,
+        }
+        self.entries.append(entry)
+        return entry
+
+    def watch(self, aut):
+        """Register the arbiter on an automaton deciding one of its entries."""
+        if id(aut) in self._watched:
+            return
+        self._watched.add(id(aut))
+        aut._bkd.addSensitiveMethod(self.method_name, self.method)
+
+
+def held_effect_writers(target_comp, var):
+    """Registry of the held writers of ``var`` on ``target_comp``.
+
+    Returns a dict with ``"arbiter"`` (a :class:`HeldEffectArbiter`, or
+    ``None`` while no ranked mode writes the variable) and ``"direct"``
+    (labels of the modes that hold a value on it through their own
+    clamps). Kept on the target component, keyed by the variable's full
+    name.
+    """
+    registry = getattr(target_comp, "_held_effect_writers", None)
+    if registry is None:
+        registry = {}
+        target_comp._held_effect_writers = registry
+    return registry.setdefault(var.name(), {"arbiter": None, "direct": []})
+
+
 class FmWiringMixin:
     """Effect resolution and wiring shared by failure-mode components.
 
