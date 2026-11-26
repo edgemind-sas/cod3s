@@ -16,61 +16,12 @@ Extracted from ``ObjFM`` / ``ObjFMInst`` (pure movement, signatures and
 behaviour preserved — the obj_fm test suite is the oracle).
 """
 
-DEFAULT_ORDER_PARAM_PREFIX = "__{order}_o_{order_max}"
-DEFAULT_CC_TRANS_PREFIX = "__cc_{target_comb_u}"
-
-
-def order_param_name(base, order, order_max, fmt=DEFAULT_ORDER_PARAM_PREFIX):
-    """Return the per-order parameter variable name.
-
-    Single-target FMs (``order_max == 1``) keep the bare ``base`` name
-    (no suffix), matching the historical ObjFM behaviour.
-    """
-    if order_max <= 1:
-        return base
-    return base + fmt.format(order=order, order_max=order_max)
-
-
-def cc_comb_suffix(
-    target_set_idx,
-    order_max,
-    trans_name_prefix=DEFAULT_CC_TRANS_PREFIX,
-    trans_name_prefix_fun=None,
-):
-    """Return the combination suffix appended to automaton/state names.
-
-    ``target_set_idx`` holds 0-based target indices; the rendered
-    ``target_comb*`` fields are 1-based (sequence-trace convention:
-    ``occ__cc_1_2`` = targets 1 and 2 together). Returns ``""`` for
-    single-target FMs (no combination namespace needed).
-
-    ``trans_name_prefix_fun`` (callable) takes precedence over the
-    format-string ``trans_name_prefix``; both receive the same fields.
-    """
-    if order_max <= 1:
-        return ""
-    order = len(target_set_idx)
-    target_comb = "".join([str(i + 1) for i in target_set_idx])
-    target_comb_u = "_".join([str(i + 1) for i in target_set_idx])
-    target_binary = "".join(
-        ["1" if i in target_set_idx else "0" for i in range(order_max)]
-    )
-    if callable(trans_name_prefix_fun):
-        return trans_name_prefix_fun(
-            target_set_idx=target_set_idx,
-            target_comb=target_comb,
-            target_binary=target_binary,
-            target_comb_u=target_comb_u,
-            order=order,
-            order_max=order_max,
-        )
-    return trans_name_prefix.format(
-        target_comb=target_comb,
-        target_binary=target_binary,
-        target_comb_u=target_comb_u,
-        order=order,
-        order_max=order_max,
-    )
+from ..specs.naming import (  # noqa: F401
+    DEFAULT_CC_TRANS_PREFIX,
+    DEFAULT_ORDER_PARAM_PREFIX,
+    cc_comb_suffix,
+    order_param_name,
+)
 
 
 def same_face_level_pulse_overlap(

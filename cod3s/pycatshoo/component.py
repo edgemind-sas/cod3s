@@ -17,6 +17,7 @@ from .fm_wiring import (
 )
 from .mode_footprint import mode_footprint
 from .mode_law import ModeLawInst, parse_mode_law
+from ..specs.naming import factorize_target_names
 import Pycatshoo as pyc
 import copy
 import re
@@ -3023,77 +3024,13 @@ class ObjMode2S(FmWiringMixin, PycComponent):
         ignored_char: tuple = ("_",),
         concat_char: tuple = ("__",),
     ) -> str:
-        """
-        Creates a factorized name from a list of target component names.
-
-        This utility method generates a compact representation of multiple
-        target names by identifying common patterns and replacing differing
-        characters with a placeholder. This is particularly useful for modes
-        that affect multiple similar components.
-
-        The algorithm works as follows:
-        1. If targets have different lengths, concatenate with separator
-        2. For same-length targets, compare character by character
-        3. Keep common characters, replace differences with rep_char
-        4. Ignore specified characters (like underscores) during comparison
-
-        Parameters
-        ----------
-        targets : list[str]
-            List of target component names to factorize
-        rep_char : str, optional
-            Character to use for differing positions (default: "X")
-        ignored_char : tuple, optional
-            Characters to ignore during comparison (default: ("_",))
-        concat_char : tuple, optional
-            Characters to use for concatenation when lengths differ
-            (default: ("__",))
-
-        Returns
-        -------
-        str
-            Factorized name representing all targets
-
-        Examples
-        --------
-        >>> _factorize_target_names(["pump1", "pump2", "pump3"])
-        "pumpX"
-
-        >>> _factorize_target_names(["motor_A1", "motor_B1"])
-        "motor_X1"
-
-        >>> _factorize_target_names(["component1", "very_long_name"])
-        "component1__very_long_name"
-        """
-        if not targets:
-            return ""
-        if len(targets) == 1:
-            return targets[0]
-
-        first_len = len(targets[0])
-        # If targets have different lengths, concatenate them
-        if not all(len(t) == first_len for t in targets):
-            return concat_char[0].join(targets)
-
-        # Character-by-character comparison for same-length targets
-        result_chars = []
-        for i in range(first_len):
-            ref_char = targets[0][i]
-
-            # Skip ignored characters (keep them as-is)
-            if ref_char in ignored_char:
-                result_chars.append(ref_char)
-                continue
-
-            # Check if character is common across all targets
-            is_common = all(t[i] == ref_char for t in targets)
-
-            if is_common:
-                result_chars.append(ref_char)
-            else:
-                result_chars.append(rep_char)
-
-        return "".join(result_chars)
+        """See :func:`cod3s.specs.naming.factorize_target_names`."""
+        return factorize_target_names(
+            targets,
+            rep_char=rep_char,
+            ignored_char=ignored_char,
+            concat_char=concat_char,
+        )
 
 
 def _always_true():

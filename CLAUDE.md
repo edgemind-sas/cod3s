@@ -176,6 +176,20 @@ Translates COD3S models to PyCATSHOO simulation engine:
   - `SequenceAnalyser`: Post-processing and analysis tools
   - `SeqEvent`: Discrete event representation
 
+### Engine-free boundary (since 1.26.0)
+
+`import cod3s` does **not require** PyCATSHOO. The package is split along one line:
+
+- **Engine-free** (loads on a machine without the binary): `cod3s.core`, `cod3s.kb`, `cod3s.system`, `cod3s.utils`, `cod3s.specs` (study schemas, `mode_law`, `mode_footprint`, `simulation` with `MCSimulationParam`, `naming` for the `__cc_<i>_<j>` and per-order names, `conditions`), `cod3s.results` (`Sequence`, `SeqEvent`, `SequenceAnalyser`).
+- **Engine-bound**: everything else under `cod3s/pycatshoo/`. Where PyCATSHOO is installed, `cod3s/pycatshoo/__init__.py` loads the whole execution layer at import, exactly as before, so every engine-bound class is registered in the `ObjCOD3S` subclass tree (a `cls` name resolves whichever module defines it: `ObjDegMode` lives in `deg_mode.py`, not beside `PycComponent`). Where it is not, those names stay unresolved (PEP 562 `__getattr__`, table `_ENGINE_EXPORTS`) and reaching one raises an `ImportError` naming PyCATSHOO (`cod3s/_engine.py`). `cod3s.pycatshoo.ENGINE_AVAILABLE` tells which case holds.
+
+Rules that keep the line where it is:
+
+- A module under `cod3s/specs/` or `cod3s/results/` never imports `Pycatshoo` nor an engine-bound module at module level.
+- A new engine-bound public name is added to `_ENGINE_EXPORTS`, never imported eagerly in an `__init__.py`.
+- The historical paths (`cod3s.pycatshoo.mode_law`, `.mode_footprint`, `.sequence`, and the names re-exported by `.system`, `.fm_wiring`, `.common`) are compatibility re-exports. New code imports from `cod3s.specs` / `cod3s.results`.
+- `tests/test_import_without_engine.py` is the guard: it runs each scenario in a subprocess whose import system refuses `Pycatshoo`.
+
 ### 5. Utilities (`cod3s/utils/`)
 
 - **common.py**: Utility functions (`get_class_by_name`, `get_operator_function`)
