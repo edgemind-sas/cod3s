@@ -13,8 +13,7 @@ import textwrap
 
 import pytest
 
-_BLOCK_ENGINE = textwrap.dedent(
-    """
+_BLOCK_ENGINE = textwrap.dedent("""
     import importlib.abc
     import sys
 
@@ -29,8 +28,7 @@ _BLOCK_ENGINE = textwrap.dedent(
 
 
     sys.meta_path.insert(0, _NoEngine())
-    """
-)
+    """)
 
 
 def _run_without_engine(body: str) -> subprocess.CompletedProcess:
@@ -47,9 +45,7 @@ def _assert_ok(result: subprocess.CompletedProcess) -> None:
 
 
 def test_import_cod3s_without_engine() -> None:
-    _assert_ok(
-        _run_without_engine(
-            """
+    _assert_ok(_run_without_engine("""
             import cod3s
             import cod3s.pycatshoo
             import cod3s.specs
@@ -58,15 +54,11 @@ def test_import_cod3s_without_engine() -> None:
 
             assert "Pycatshoo" not in sys.modules
             assert cod3s.__version__
-            """
-        )
-    )
+            """))
 
 
 def test_declarative_structures_build_without_engine() -> None:
-    _assert_ok(
-        _run_without_engine(
-            """
+    _assert_ok(_run_without_engine("""
             import cod3s
             from cod3s.results.sequence import SeqEvent, Sequence
             from cod3s.specs import StudyYaml
@@ -117,9 +109,7 @@ def test_declarative_structures_build_without_engine() -> None:
             assert kb.name == "kb"
             assert Sequence and SeqEvent
             assert "Pycatshoo" not in sys.modules
-            """
-        )
-    )
+            """))
 
 
 @pytest.mark.parametrize(
@@ -133,8 +123,7 @@ def test_declarative_structures_build_without_engine() -> None:
     ],
 )
 def test_engine_bound_name_names_the_missing_engine(access: str) -> None:
-    result = _run_without_engine(
-        f"""
+    result = _run_without_engine(f"""
         import cod3s
         import cod3s.pycatshoo.sequence
 
@@ -144,22 +133,69 @@ def test_engine_bound_name_names_the_missing_engine(access: str) -> None:
             assert "PyCATSHOO" in str(exc), str(exc)
         else:
             raise SystemExit("expected an ImportError naming PyCATSHOO")
-        """
+        """)
+    _assert_ok(result)
+
+
+def test_the_package_says_the_engine_is_absent() -> None:
+    _assert_ok(_run_without_engine("""
+            import inspect
+
+            import cod3s
+            import cod3s.pycatshoo.mode_law
+
+            assert cod3s.pycatshoo.ENGINE_AVAILABLE is False
+            # Walking the package does not trip on the deferred names.
+            assert "PycSystem" not in dir(cod3s)
+            inspect.getmembers(cod3s)
+            inspect.getmembers(cod3s.pycatshoo)
+            """))
+
+
+def test_a_broken_engine_install_is_not_read_as_an_absent_engine() -> None:
+    """Installed but unloadable is an error at import, as it always was."""
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            textwrap.dedent("""
+                import importlib.abc
+                import sys
+
+
+                class _Broken(importlib.abc.MetaPathFinder):
+                    def find_spec(self, name, path=None, target=None):
+                        if name == "Pycatshoo":
+                            raise ImportError(
+                                "libPycatshoo.so: cannot open shared object file",
+                                name="Pycatshoo",
+                            )
+                        return None
+
+
+                sys.meta_path.insert(0, _Broken())
+                try:
+                    import cod3s
+                except ImportError as exc:
+                    assert "libPycatshoo.so" in str(exc), str(exc)
+                else:
+                    raise SystemExit("a broken engine was read as an absent one")
+                """),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=120,
     )
     _assert_ok(result)
 
 
 def test_unknown_name_stays_an_attribute_error() -> None:
-    _assert_ok(
-        _run_without_engine(
-            """
+    _assert_ok(_run_without_engine("""
             import cod3s
 
             assert not hasattr(cod3s, "no_such_name")
             assert not hasattr(cod3s.pycatshoo, "no_such_name")
-            """
-        )
-    )
+            """))
 
 
 # ---------------------------------------------------------------------------
@@ -175,6 +211,8 @@ _MOVED = [
     ("cod3s.pycatshoo.sequence", "cod3s.results.sequence", "Sequence"),
     ("cod3s.pycatshoo.sequence", "cod3s.results.sequence", "SeqEvent"),
     ("cod3s.pycatshoo.sequence", "cod3s.results.sequence", "SequenceAnalyser"),
+    ("cod3s.pycatshoo.sequence", "cod3s.results.sequence", "_derive_fm_name"),
+    ("cod3s.pycatshoo.mode_footprint", "cod3s.specs.mode_footprint", "_rearm"),
     (
         "cod3s.pycatshoo.sequence",
         "cod3s.results.sequence",
@@ -196,13 +234,19 @@ _MOVED = [
 ]
 
 
+#: The historical modules that still import the engine themselves: their
+#: cases need it. The others run on a machine without it too.
+_ENGINE_BOUND_OLD_PATHS = ("cod3s.pycatshoo.system", "cod3s.pycatshoo.common")
+
+
 @pytest.mark.parametrize(("old_path", "new_path", "name"), _MOVED)
 def test_historical_path_yields_the_relocated_object(
     old_path: str, new_path: str, name: str
 ) -> None:
     import importlib
 
-    pytest.importorskip("Pycatshoo")
+    if old_path in _ENGINE_BOUND_OLD_PATHS:
+        pytest.importorskip("Pycatshoo")
     old = getattr(importlib.import_module(old_path), name)
     new = getattr(importlib.import_module(new_path), name)
     assert old is new
@@ -214,6 +258,7 @@ def test_package_level_names_survive_the_deferred_loading() -> None:
     import cod3s
     import cod3s.pycatshoo as pycatshoo_pkg
 
+    assert pycatshoo_pkg.ENGINE_AVAILABLE is True
     for name in sorted(pycatshoo_pkg.LAZY_NAMES):
         assert getattr(pycatshoo_pkg, name) is not None
     for name in sorted(pycatshoo_pkg.LAZY_NAMES - {"system"}):

@@ -14,15 +14,17 @@ class EngineNotAvailableError(ImportError):
 
 
 def is_missing_engine(exc: ImportError) -> bool:
-    """Whether ``exc`` reports PyCATSHOO itself as unimportable.
+    """Whether ``exc`` reports that PyCATSHOO is NOT INSTALLED.
 
-    Case-sensitive on purpose: ``Pycatshoo`` is the engine module and its
-    native library, ``cod3s.pycatshoo`` is this package, and a broken import
-    inside the latter is a defect to surface, not an absent engine.
+    Only the absence counts: a ``ModuleNotFoundError`` for the ``Pycatshoo``
+    module itself. An engine that is installed and fails to load (its native
+    library missing from ``LD_LIBRARY_PATH``, a symbol it no longer exports)
+    is a broken install, and that error propagates as it always did rather
+    than turning the package quietly into its engine-free form.
     """
     if isinstance(exc, EngineNotAvailableError):
         return True
-    return getattr(exc, "name", None) == "Pycatshoo" or "Pycatshoo" in str(exc)
+    return isinstance(exc, ModuleNotFoundError) and exc.name == "Pycatshoo"
 
 
 def engine_import(module: str, name: str):

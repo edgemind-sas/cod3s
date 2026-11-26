@@ -20,6 +20,8 @@ from .._engine import engine_import
 
 
 def __getattr__(name):
-    if name == "PycSequence":
+    # ``PycTransition`` was importable from here as a side effect of the
+    # historical module's own import; it is kept reachable the same way.
+    if name in ("PycSequence", "PycTransition"):
         return getattr(engine_import("cod3s.pycatshoo.pyc_sequence", name), name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

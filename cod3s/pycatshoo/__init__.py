@@ -15,6 +15,7 @@ The engine-independent names are re-exported from ``cod3s.specs`` and
 """
 
 import importlib
+import typing
 
 from .._engine import EngineNotAvailableError, engine_import, is_missing_engine
 
@@ -88,7 +89,10 @@ def __getattr__(name):
 
 
 def __dir__():
-    return sorted(set(globals()) | LAZY_NAMES)
+    # Only what is bound: without the engine the deferred names are not
+    # listed, so a tool walking ``dir()`` does not trip on them. Ask
+    # ``ENGINE_AVAILABLE`` rather than ``hasattr`` to detect the engine.
+    return sorted(globals())
 
 
 def _load_execution_layer() -> bool:
@@ -106,3 +110,28 @@ def _load_execution_layer() -> bool:
 #: Whether the execution layer is loaded, i.e. PyCATSHOO was importable when
 #: this package was.
 ENGINE_AVAILABLE = _load_execution_layer()
+
+if typing.TYPE_CHECKING:
+    # What a static analyser reads: the names bound above at run time.
+    from . import automaton, common, component, deg_mode, fm_wiring  # noqa: F401
+    from . import indicator, sequence, system  # noqa: F401
+    from .automaton import (  # noqa: F401
+        OccurrenceDistributionModel,
+        PycAutomaton,
+        PycTransition,
+        StateModel,
+    )
+    from .common import compute_reference_mean, get_pyc_type  # noqa: F401
+    from .component import (  # noqa: F401
+        ObjEvent,
+        ObjFM,
+        ObjFMDelay,
+        ObjFMExp,
+        ObjFMInst,
+        ObjMode2S,
+        PycComponent,
+    )
+    from .deg_mode import DegLawDelay, DegLawExp, DegState, ObjDegMode  # noqa: F401
+    from .indicator import PycFunIndicator, PycIndicator, PycVarIndicator  # noqa: F401
+    from .pyc_sequence import PycSequence  # noqa: F401
+    from .system import PycMCSimulationParam, PycSystem  # noqa: F401
