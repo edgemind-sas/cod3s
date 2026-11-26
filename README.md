@@ -38,6 +38,16 @@ COD3S provides a comprehensive framework for building reusable component librari
 - Python >= 3.9, < 3.12
 - pip or uv package manager
 
+### Without PyCATSHOO
+
+The declarative part of COD3S loads on a machine where PyCATSHOO is not
+installed: the study schemas, mode laws and simulation parameters of
+`cod3s.specs`, the sequence structures of `cod3s.results`, `cod3s.kb` and
+`cod3s.system`. Building or running a model needs the engine; reaching an
+engine-bound name without it (`cod3s.PycSystem`, `cod3s.ObjFM`) raises an
+`ImportError` naming PyCATSHOO. `cod3s.pycatshoo.ENGINE_AVAILABLE` tells
+whether the engine was importable.
+
 ### Using pip
 
 ```bash
