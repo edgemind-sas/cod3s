@@ -10,6 +10,7 @@ study generator) should import from this module rather than redefine
 their own Pydantic models.
 """
 
+from cod3s.specs.base import ObjCOD3S
 from cod3s.specs.study_yaml import (
     AttributeOverride,
     AttributeOverrides,
@@ -40,6 +41,7 @@ __all__ = [
     "FailureModeSpec",
     "HookSpec",
     "IndicatorSpec",
+    "ObjCOD3S",
     "ObjFMDelaySpec",
     "ObjFMExpSpec",
     "ObjFMGenericSpec",
