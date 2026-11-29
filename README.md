@@ -43,7 +43,9 @@ COD3S provides a comprehensive framework for building reusable component librari
 The declarative part of COD3S loads on a machine where PyCATSHOO is not
 installed: the study schemas, mode laws and simulation parameters of
 `cod3s.specs`, the sequence structures of `cod3s.results`, `cod3s.kb` and
-`cod3s.system`. Building or running a model needs the engine; reaching an
+`cod3s.system`. The declarative base class `ObjCOD3S` is served among the
+schemas (`cod3s.specs.ObjCOD3S`), for a library that describes a model on
+COD3S without reading the part that runs one. Building or running a model needs the engine; reaching an
 engine-bound name without it (`cod3s.PycSystem`, `cod3s.ObjFM`) raises an
 `ImportError` naming PyCATSHOO. `cod3s.pycatshoo.ENGINE_AVAILABLE` tells
 whether the engine was importable.

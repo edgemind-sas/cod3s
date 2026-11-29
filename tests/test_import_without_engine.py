@@ -57,6 +57,24 @@ def test_import_cod3s_without_engine() -> None:
             """))
 
 
+def test_the_declarative_base_is_served_among_the_schemas() -> None:
+    """A library describing a model on COD3S reads its base from ``cod3s.specs``."""
+    _assert_ok(_run_without_engine("""
+            import cod3s
+            import cod3s.specs
+            from cod3s.specs.base import ObjCOD3S
+
+            assert ObjCOD3S is cod3s.ObjCOD3S is cod3s.specs.ObjCOD3S
+
+            class Declared(ObjCOD3S):
+                level: float = 0.0
+
+            built = ObjCOD3S.from_dict({"cls": "Declared", "level": 2.5})
+            assert type(built) is Declared and built.level == 2.5
+            assert "Pycatshoo" not in sys.modules
+            """))
+
+
 def test_declarative_structures_build_without_engine() -> None:
     _assert_ok(_run_without_engine("""
             import cod3s
