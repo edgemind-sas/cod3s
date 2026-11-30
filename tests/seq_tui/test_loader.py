@@ -240,7 +240,7 @@ class TestLoadJsonCod3s:
         p.write_text(
             json.dumps({"schema_version": "99.0.0", "sequences": []})
         )
-        with pytest.raises(SequenceLoadError, match="schema_version mismatch"):
+        with pytest.raises(SequenceLoadError, match="99.0.0"):
             load_sequences_from_json_cod3s(p, strict_schema=True)
 
     def test_invalid_sequence_entry_raises_with_index(self, tmp_path):

@@ -6,6 +6,7 @@ import numpy as np
 import plotly.express as px
 import re
 from ..core import ObjCOD3S
+from ..results.contract import INDICATOR_CSV_COLUMNS
 from .common import parse_quantile
 
 PandasDataFrame = typing.TypeVar("pd.core.dataframe")
@@ -394,6 +395,8 @@ class PycAttrIndicator(PycIndicator):
                 "values": self.stat_values(stat),
                 "unit": self.unit,
             }
+            # The column order is the results contract's, not this dict's.
+            data_core = {column: data_core[column] for column in INDICATOR_CSV_COLUMNS}
 
             data_list.append(pd.DataFrame(dict(data_core, **self.metadata)))
 
@@ -638,6 +641,8 @@ class PycSTIndicator(PycIndicator):
                 "values": self.stat_values(stat),
                 "unit": self.unit,
             }
+            # The column order is the results contract's, not this dict's.
+            data_core = {column: data_core[column] for column in INDICATOR_CSV_COLUMNS}
 
             data_list.append(pd.DataFrame(dict(data_core, **self.metadata)))
 

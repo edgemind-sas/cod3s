@@ -814,3 +814,39 @@ class TestTheIntegrationSchema:
         from cod3s.specs.study_yaml import PDMP_SCHEMAS
 
         assert set(PDMP_SCHEMAS) == set(Pyc.TSchemaType.names)
+
+
+# ---------------------------------------------------------------------------
+# The format is versioned: a reader refuses a major it does not know.
+# ---------------------------------------------------------------------------
+
+
+class TestTheFormatVersion:
+    def test_a_document_without_a_version_is_the_current_one(self):
+        assert StudyYaml(name="s").version == STUDY_YAML_VERSION == "2.0.0"
+
+    @pytest.mark.parametrize("version", ["1.0.5", "1.9.0", "2.0.0", "2.7.3"])
+    def test_a_known_major_is_read(self, version):
+        assert StudyYaml.model_validate({"name": "s", "version": version}).version == version
+
+    @pytest.mark.parametrize("version", ["3.0.0", "0.9.0", "2", "2.0", "two", ""])
+    def test_an_unknown_major_is_refused_naming_the_version(self, version):
+        with pytest.raises(pydantic.ValidationError) as caught:
+            StudyYaml.model_validate({"name": "s", "version": version})
+        assert repr(version) in str(caught.value)
+
+    def test_the_check_is_available_without_the_schema(self):
+        from cod3s.specs import UnsupportedStudyFormatVersion, check_study_format_version
+
+        assert check_study_format_version("1.0.5") == "1.0.5"
+        with pytest.raises(UnsupportedStudyFormatVersion) as caught:
+            check_study_format_version("3.1.0")
+        assert caught.value.version == "3.1.0"
+
+    def test_hooks_left_the_format(self):
+        """Major 2 names no script to execute. A major-1 document that still
+        carries the field is refused by the name of the field."""
+        with pytest.raises(pydantic.ValidationError, match="hooks"):
+            StudyYaml.model_validate(
+                {"name": "s", "version": "1.0.5", "hooks": {"before_simu": ["a.py"]}}
+            )
