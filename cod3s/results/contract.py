@@ -11,8 +11,7 @@ Two artefacts carry the results of a study, whatever engine ran it:
 - ``sequences_minimal.json``: the envelope :func:`serialise_analyser` writes,
   versioned by ``SEQUENCE_ARTIFACT_SCHEMA_VERSION``.
 
-This module imports nothing: an engine launcher reads these names without
-loading pandas or an engine.
+This module holds names and one check, and imports nothing of its own.
 """
 
 from __future__ import annotations
@@ -69,7 +68,7 @@ def check_sequence_artifact_version(version: Any) -> str:
     message names the version.
     """
     parts = version.split(".") if isinstance(version, str) else []
-    if len(parts) != 3 or not all(part.isdigit() for part in parts):
+    if len(parts) != 3 or not all(part.isascii() and part.isdigit() for part in parts):
         raise UnsupportedSequenceArtifactVersion(version)
     if int(parts[0]) not in SEQUENCE_ARTIFACT_SUPPORTED_MAJORS:
         raise UnsupportedSequenceArtifactVersion(version)

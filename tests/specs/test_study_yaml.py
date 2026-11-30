@@ -829,7 +829,7 @@ class TestTheFormatVersion:
     def test_a_known_major_is_read(self, version):
         assert StudyYaml.model_validate({"name": "s", "version": version}).version == version
 
-    @pytest.mark.parametrize("version", ["3.0.0", "0.9.0", "2", "2.0", "two", ""])
+    @pytest.mark.parametrize("version", ["3.0.0", "0.9.0", "2", "2.0", "two", "", "².0.0", "١.0.0"])
     def test_an_unknown_major_is_refused_naming_the_version(self, version):
         with pytest.raises(pydantic.ValidationError) as caught:
             StudyYaml.model_validate({"name": "s", "version": version})

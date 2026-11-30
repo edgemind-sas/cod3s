@@ -135,7 +135,7 @@ def check_study_format_version(version: Any) -> str:
     message names the version.
     """
     parts = version.split(".") if isinstance(version, str) else []
-    if len(parts) != 3 or not all(part.isdigit() for part in parts):
+    if len(parts) != 3 or not all(part.isascii() and part.isdigit() for part in parts):
         raise UnsupportedStudyFormatVersion(version)
     if int(parts[0]) not in STUDY_YAML_SUPPORTED_MAJORS:
         raise UnsupportedStudyFormatVersion(version)
