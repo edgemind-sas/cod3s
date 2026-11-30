@@ -53,7 +53,7 @@ def test_a_known_major_of_the_envelope_is_read(version):
     assert contract.check_sequence_artifact_version(version) == version
 
 
-@pytest.mark.parametrize("version", ["2.0.0", "0.1.0", "1.0", None, 1])
+@pytest.mark.parametrize("version", ["2.0.0", "0.1.0", "1.0", "¹.0.0", None, 1])
 def test_an_unknown_major_of_the_envelope_is_refused_naming_the_version(version):
     with pytest.raises(contract.UnsupportedSequenceArtifactVersion) as caught:
         contract.check_sequence_artifact_version(version)
