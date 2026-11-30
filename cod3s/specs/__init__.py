@@ -17,7 +17,6 @@ from cod3s.specs.study_yaml import (
     EventSpec,
     FailureModeBaseSpec,
     FailureModeSpec,
-    HookSpec,
     IndicatorSpec,
     ObjFMDelaySpec,
     ObjFMExpSpec,
@@ -30,7 +29,10 @@ from cod3s.specs.study_yaml import (
     StudyYaml,
     TargetSpec,
     STUDY_YAML_EXTENSION_PREFIX,
+    STUDY_YAML_SUPPORTED_MAJORS,
     STUDY_YAML_VERSION,
+    UnsupportedStudyFormatVersion,
+    check_study_format_version,
 )
 
 __all__ = [
@@ -39,7 +41,6 @@ __all__ = [
     "EventSpec",
     "FailureModeBaseSpec",
     "FailureModeSpec",
-    "HookSpec",
     "IndicatorSpec",
     "ObjCOD3S",
     "ObjFMDelaySpec",
@@ -53,5 +54,8 @@ __all__ = [
     "StudyYaml",
     "TargetSpec",
     "STUDY_YAML_EXTENSION_PREFIX",
+    "STUDY_YAML_SUPPORTED_MAJORS",
     "STUDY_YAML_VERSION",
+    "UnsupportedStudyFormatVersion",
+    "check_study_format_version",
 ]

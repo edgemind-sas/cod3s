@@ -25,6 +25,10 @@ import typing
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
+from cod3s.results.contract import (
+    UnsupportedSequenceArtifactVersion,
+    check_sequence_artifact_version,
+)
 from cod3s.pycatshoo.sequence import (
     SEQUENCE_ARTIFACT_SCHEMA_VERSION,
     SeqEvent,
@@ -224,11 +228,11 @@ def load_sequences_from_json_cod3s(
         raise SequenceLoadError(
             f'{p.name}: missing "schema_version" — not a cod3s sequence envelope'
         )
-    if schema_version != SEQUENCE_ARTIFACT_SCHEMA_VERSION and strict_schema:
-        raise SequenceLoadError(
-            f"{p.name}: schema_version mismatch "
-            f"(got {schema_version!r}, expected {SEQUENCE_ARTIFACT_SCHEMA_VERSION!r})"
-        )
+    if strict_schema:
+        try:
+            check_sequence_artifact_version(schema_version)
+        except UnsupportedSequenceArtifactVersion as exc:
+            raise SequenceLoadError(f"{p.name}: {exc}") from exc
 
     seq_dicts = payload.get("sequences")
     if seq_dicts is None:

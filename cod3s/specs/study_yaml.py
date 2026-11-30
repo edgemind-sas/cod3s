@@ -26,7 +26,6 @@ Layout (top-level YAML):
       schedule: [...]
       seed: 42
     results: {...}            # ResultsConfig (optional)
-    hooks: {...}              # HookSpec (optional)
     x-anything: ...           # extension key — ignored (see below)
 
 ``StudyYaml`` is ``extra="forbid"``: a misspelled section (``simulaton:``)
@@ -63,8 +62,8 @@ The class hierarchy under ``FailureModeSpec`` is a Pydantic
 discriminated union on the ``cls`` field. To support a future
 ``ObjFM`` subclass without modifying this module, downstream code
 emits ``ObjFMGenericSpec`` instances (which preserve unknown kwargs
-via ``extra="allow"``) and registers the subclass at runtime via
-``cod3s.scripts.study_runner.register_fm_class``.
+via ``extra="allow"``). ``cls`` is a name of the format; what an engine
+builds for it is that engine's business.
 """
 
 from __future__ import annotations
@@ -81,8 +80,8 @@ import pydantic
 #: - **major** when removing a field, renaming a field, or changing
 #:   the meaning of an existing field
 #:
-#: Validators check ``major`` matches what they expect; minor/patch
-#: drift is tolerated.
+#: A reader refuses a major it does not know (cf.
+#: :func:`check_study_format_version`); minor/patch drift is tolerated.
 #:
 #: - 1.0.1: added optional ``failure_effects_trans`` /
 #:   ``repair_effects_trans`` (trans-based one-shot effects) on
@@ -101,7 +100,46 @@ import pydantic
 #: - 1.0.5: added optional ``pdmp_schema`` (PDMP integration schema) on
 #:   ``SimulationConfig`` — patch (optional field defaulting to None).
 #:   Also covers ``pdmp_dt``, added earlier without a bump.
-STUDY_YAML_VERSION = "1.0.5"
+#: - 2.0.0: removed ``hooks`` (lists of Python scripts to run around the
+#:   simulation) — major (a field is removed). The format describes a
+#:   study and names no code to execute; nothing ever ran these scripts.
+#:   A 1.x document without ``hooks`` is a valid 2.0.0 document, which is
+#:   why major 1 stays readable.
+STUDY_YAML_VERSION = "2.0.0"
+
+#: The majors of the wire format this reader understands. Major 1 is
+#: major 2 with one more optional field (``hooks``), refused by name where
+#: a document still carries it.
+STUDY_YAML_SUPPORTED_MAJORS = (1, 2)
+
+
+class UnsupportedStudyFormatVersion(ValueError):
+    """A study document states a version this reader does not understand."""
+
+    def __init__(self, version: Any):
+        self.version = version
+        supported = ", ".join(str(major) for major in STUDY_YAML_SUPPORTED_MAJORS)
+        super().__init__(
+            f"study format version {version!r} is not supported: this reader "
+            f"understands major(s) {supported} (it writes {STUDY_YAML_VERSION})"
+        )
+
+
+def check_study_format_version(version: Any) -> str:
+    """Return ``version`` if this reader understands its major.
+
+    The version is a semver ``major.minor.patch``. Minor and patch drift is
+    tolerated in both directions: a newer minor only adds what an older
+    reader may ignore or refuses by name. An unknown major, or a value that
+    is not a semver, raises :class:`UnsupportedStudyFormatVersion`, whose
+    message names the version.
+    """
+    parts = version.split(".") if isinstance(version, str) else []
+    if len(parts) != 3 or not all(part.isdigit() for part in parts):
+        raise UnsupportedStudyFormatVersion(version)
+    if int(parts[0]) not in STUDY_YAML_SUPPORTED_MAJORS:
+        raise UnsupportedStudyFormatVersion(version)
+    return version
 
 #: Prefix marking a **top-level** study key as an extension field.
 #:
@@ -159,7 +197,7 @@ class FailureModeBaseSpec(pydantic.BaseModel):
         True,
         description=(
             "Failure firing condition. ``True`` = always fireable. "
-            "``str`` = name of a callable resolved at runtime. "
+            "``str`` = name of a boolean variable of the carrier. "
             "``list`` = structured cond (cf. ObjFM docstring)."
         ),
     )
@@ -365,7 +403,7 @@ class ObjFMGenericSpec(FailureModeBaseSpec):
 
     cls: str = pydantic.Field(
         ...,
-        description="ObjFM subclass name registered via cod3s.scripts.study_runner.register_fm_class.",
+        description="Name of the mode class, as the format spells it (``ObjMode2S``).",
     )
 
     failure_param_name: list[str] = pydantic.Field(
@@ -447,7 +485,7 @@ class EventSpec(pydantic.BaseModel):
         ...,
         description=(
             "Event firing condition. Either a structured nested-list "
-            "spec (cf. ObjEvent docstring) or a callable name."
+            "spec (cf. ObjEvent docstring) or the name of a boolean variable."
         ),
     )
     inner_logic: Literal["all", "any"] = "all"
@@ -805,20 +843,6 @@ class ResultsConfig(pydantic.BaseModel):
 
 
 # ---------------------------------------------------------------------------
-# Hooks (custom Python files executed before/after simulation).
-# ---------------------------------------------------------------------------
-
-
-class HookSpec(pydantic.BaseModel):
-    """Lists of hook scripts to run around the simulation."""
-
-    model_config = pydantic.ConfigDict(extra="forbid")
-
-    before_simu: list[str] = pydantic.Field(default_factory=list)
-    after_simu: list[str] = pydantic.Field(default_factory=list)
-
-
-# ---------------------------------------------------------------------------
 # Top-level study YAML.
 # ---------------------------------------------------------------------------
 
@@ -860,7 +884,12 @@ class StudyYaml(pydantic.BaseModel):
     attribute_overrides: AttributeOverrides | None = None
     simulation: SimulationConfig = pydantic.Field(default_factory=SimulationConfig)
     results: ResultsConfig | None = None
-    hooks: HookSpec | None = None
+
+    @pydantic.field_validator("version")
+    @classmethod
+    def _check_version(cls, value: str) -> str:
+        """Refuse a document of a major this reader does not understand."""
+        return check_study_format_version(value)
 
     @pydantic.model_validator(mode="before")
     @classmethod

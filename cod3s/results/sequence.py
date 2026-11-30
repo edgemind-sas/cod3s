@@ -9,10 +9,7 @@ from pathlib import Path
 from ..core import ObjCOD3S
 import colored as clr
 
-# JSON envelope version emitted by :func:`serialise_analyser`. Bump when
-# the envelope shape changes (not when ``Sequence``'s own schema evolves
-# — that one is governed by Pydantic v2's per-field default behaviour).
-SEQUENCE_ARTIFACT_SCHEMA_VERSION = "1.0.0"
+from .contract import SEQUENCE_ARTIFACT_SCHEMA_VERSION
 
 
 def serialise_analyser(
