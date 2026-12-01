@@ -1,3 +1,5 @@
+import math
+import statistics
 import pydantic
 import typing
 import Pycatshoo as pyc
@@ -312,6 +314,14 @@ class PycOccurrenceDistribution(OccurrenceDistributionModel):
             dist = UniformOccDistribution(
                 low=pyc_occ_law.parameter(0), high=pyc_occ_law.parameter(1)
             )
+        elif pyc_occ_law.name() == NORMAL_LAW_NAME:
+            high = pyc_occ_law.parameter(3)
+            dist = NormalOccDistribution(
+                mu=pyc_occ_law.parameter(0),
+                sigma=pyc_occ_law.parameter(1),
+                low=pyc_occ_law.parameter(2),
+                high=None if math.isinf(high) else high,
+            )
         elif pyc_occ_law.name() == "inst":
             if pyc_occ_law.nbParam() >= 1:
                 probs = [pyc_occ_law.parameter(i) for i in range(pyc_occ_law.nbParam())]
@@ -448,6 +458,191 @@ class UniformOccDistribution(PycOccurrenceDistribution):
 
     def __str__(self):
         return f"uniform({self.low}, {self.high})"
+
+
+#: Name reported by the normal law object, read back by ``from_bkd``.
+NORMAL_LAW_NAME = "normal"
+
+_STD_NORMAL = statistics.NormalDist()
+
+
+def _std_normal_cdf(x):
+    """Standard normal distribution function, exact in the lower tail
+    (``erfc`` keeps the digits ``1 + erf`` rounds away below about -8)."""
+    return 0.5 * math.erfc(-x / math.sqrt(2.0))
+
+
+def _truncated_normal_mass(mu, sigma, low, high):
+    """Probability a normal ``(mu, sigma)`` puts on ``[low, high]``.
+
+    Computed on the side of the mean where the interval sits, so an interval
+    far in the upper tail is not lost to the rounding of ``1 - cdf``.
+    """
+    a = (low - mu) / sigma
+    b = (high - mu) / sigma
+    if a > 0:
+        return _std_normal_cdf(-a) - _std_normal_cdf(-b)
+    return _std_normal_cdf(b) - _std_normal_cdf(a)
+
+
+def _truncated_normal_quantile(mu, sigma, low, high, u):
+    """Quantile ``u`` in ``[0, 1]`` of a normal ``(mu, sigma)`` conditioned on
+    ``[low, high]``: the truncation renormalises the density on the interval,
+    it does not pile the outside mass on the bounds."""
+    a = (low - mu) / sigma
+    b = (high - mu) / sigma
+    if a > 0:
+        # Reflected about the mean: the interval is in the upper tail.
+        p_low, p_high = _std_normal_cdf(-b), _std_normal_cdf(-a)
+        p = p_high - u * (p_high - p_low)
+        sign = -1.0
+    else:
+        p_low, p_high = _std_normal_cdf(a), _std_normal_cdf(b)
+        p = p_low + u * (p_high - p_low)
+        sign = 1.0
+    if p_high <= p_low:
+        raise ValueError(
+            f"normal law (mu={mu}, sigma={sigma}) puts no probability on "
+            f"[{low}, {high}]: nothing to draw"
+        )
+    if p <= 0.0:
+        z = -math.inf
+    elif p >= 1.0:
+        z = math.inf
+    else:
+        z = _STD_NORMAL.inv_cdf(p)
+    return min(max(mu + sign * sigma * z, low), high)
+
+
+class _NormalDistLaw(pyc.IDistLaw):
+    """User-defined PyCATSHOO law: delay drawn from a normal ``(mu, sigma)``
+    truncated to ``[low, high]``.
+
+    PyCATSHOO ships no normal law type; its public documentation (Getting
+    started, ``setDistLaw``) lets the user derive ``IDistLaw`` instead, as
+    the uniform law above does. The truncation renormalises the density on
+    the interval. An absent upper bound is carried as ``+inf``.
+
+    The draw inverts the distribution function on one uniform draw of the
+    system RNG, so a seeded run stays reproducible.
+    """
+
+    def __init__(self, comp_bkd, mu, sigma, low, high):
+        pyc.IDistLaw.__init__(self, comp_bkd)
+        self._comp = comp_bkd
+        self.setParameter(mu, 0)
+        self.setParameter(sigma, 1)
+        self.setParameter(low, 2)
+        self.setParameter(high, 3)
+
+    def _parameters(self):
+        return tuple(self.parameter(i) for i in range(4))
+
+    def name(self):
+        return NORMAL_LAW_NAME
+
+    def delay(self, *args):
+        u = self._comp.system().RNG().uniform(0.0, 1.0)
+        return _truncated_normal_quantile(*self._parameters(), u)
+
+    def distribution(self, t):
+        mu, sigma, low, high = self._parameters()
+        if t < low:
+            return 0.0
+        if t >= high:
+            return 1.0
+        mass = _truncated_normal_mass(mu, sigma, low, high)
+        if mass <= 0.0:
+            return 0.0
+        return min(1.0, _truncated_normal_mass(mu, sigma, low, t) / mass)
+
+    def density(self, t):
+        mu, sigma, low, high = self._parameters()
+        if not (low <= t <= high):
+            return 0.0
+        mass = _truncated_normal_mass(mu, sigma, low, high)
+        if mass <= 0.0:
+            return 0.0
+        return _STD_NORMAL.pdf((t - mu) / sigma) / (sigma * mass)
+
+
+class NormalOccDistribution(PycOccurrenceDistribution):
+    """Delay drawn from a normal law truncated to ``[low, high]`` each time
+    the transition arms.
+
+    The truncation renormalises: the delay follows the normal ``(mu,
+    sigma)`` conditioned on falling in the interval. ``low`` defaults to 0 (a
+    delay is never negative) and ``high`` to no upper bound.
+    """
+
+    is_occ_time_deterministic: typing.ClassVar[bool] = False
+
+    mu: typing.Any = pydantic.Field(
+        ..., description="Mean of the untruncated normal (could be a variable)"
+    )
+    sigma: typing.Any = pydantic.Field(
+        ...,
+        description=(
+            "Standard deviation of the untruncated normal (could be a variable)"
+        ),
+    )
+    low: typing.Any = pydantic.Field(
+        0, description="Lower bound of the delay (could be a variable)"
+    )
+    high: typing.Any = pydantic.Field(
+        None,
+        description="Upper bound of the delay (could be a variable); None = unbounded",
+    )
+
+    @pydantic.model_validator(mode="after")
+    def _check_parameters(self):
+        # Variables are only checked once bound to numbers by the engine.
+        def number(value):
+            return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+        for field in ("mu", "sigma", "low", "high"):
+            value = getattr(self, field)
+            if number(value) and math.isnan(value):
+                raise ValueError(f"normal law {field} must be a number, got nan")
+        if number(self.mu) and math.isinf(self.mu):
+            raise ValueError(f"normal law mu must be finite, got {self.mu}")
+        if number(self.sigma) and not (0 < self.sigma < math.inf):
+            raise ValueError(
+                f"normal law sigma must be finite and > 0, got {self.sigma}"
+            )
+        if number(self.low) and not (0 <= self.low < math.inf):
+            raise ValueError(f"normal law low must be finite and >= 0, got {self.low}")
+        if number(self.low) and number(self.high) and self.high <= self.low:
+            raise ValueError(
+                f"normal law high must be > low, got low={self.low}, "
+                f"high={self.high}"
+            )
+        if all(number(v) for v in (self.mu, self.sigma, self.low)) and (
+            self.high is None or number(self.high)
+        ):
+            high = math.inf if self.high is None else self.high
+            if _truncated_normal_mass(self.mu, self.sigma, self.low, high) <= 0.0:
+                raise ValueError(
+                    f"normal law (mu={self.mu}, sigma={self.sigma}) puts no "
+                    f"probability on [{self.low}, {high}]"
+                )
+        return self
+
+    def to_bkd(self, comp_bkd):
+        high = math.inf if self.high is None else self.high
+        law = _NormalDistLaw(comp_bkd, self.mu, self.sigma, self.low, high)
+        # The engine holds a bare pointer to the law: the Python object must
+        # outlive the transition, so the component keeps it.
+        keep = getattr(comp_bkd, "_cod3s_user_laws", None)
+        if keep is None:
+            keep = []
+            comp_bkd._cod3s_user_laws = keep
+        keep.append(law)
+        return law
+
+    def __str__(self):
+        high = "inf" if self.high is None else self.high
+        return f"normal({self.mu}, {self.sigma}; [{self.low}, {high}])"
 
 
 class InstOccDistribution(PycOccurrenceDistribution):
