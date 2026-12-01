@@ -30,6 +30,7 @@ from ..specs.mode_law import (
     ModeLawDelay,
     ModeLawExp,
     ModeLawInst,
+    ModeLawNormal,
     ModeLawUniform,
     parse_mode_law,
 )
