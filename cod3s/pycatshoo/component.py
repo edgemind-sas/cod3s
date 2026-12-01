@@ -1830,8 +1830,13 @@ class ObjMode2S(FmWiringMixin, PycComponent):
         if not isinstance(param_cur, tuple):
             param_cur = (param_cur,)
 
+        law = self._direction_law(direction)
+        order_declared = param_cur[0] is not None
+
         var_params_cur = {}
-        for param_name_cur, param_value in zip(param_names, param_cur):
+        for index, (param_name_cur, param_value) in enumerate(
+            zip(param_names, param_cur)
+        ):
             param_var_name = order_param_name(
                 param_name_cur,
                 order,
@@ -1843,9 +1848,18 @@ class ObjMode2S(FmWiringMixin, PycComponent):
             # and the order is recorded so the drop gate skips the
             # combination automata regardless of the law's activity rule
             # (a delay 0 is IMMEDIATE, never an implicit inactive).
+            # One exception: a parameter its law may leave out of a DECLARED
+            # order (the upper bound of a normal law) takes the value the law
+            # gives its absence, and the order stays active.
             if param_value is None:
-                self._inactive_orders.add((direction, order))
-                param_value = 0.0
+                absent = None
+                if order_declared and law is not None and index < len(law.param_fields):
+                    absent = law.absent_param_value(index)
+                if absent is None:
+                    self._inactive_orders.add((direction, order))
+                    param_value = 0.0
+                else:
+                    param_value = absent
             var_param = self.addVariable(
                 param_var_name, pyc.TVarType.t_double, param_value
             )

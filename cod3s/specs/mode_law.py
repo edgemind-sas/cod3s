@@ -119,6 +119,16 @@ class _ModeLawBase(pydantic.BaseModel):
         """
         return value is not None
 
+    def absent_param_value(self, index):
+        """The engine value of parameter ``index`` when an ACTIVE order
+        leaves it ``None``, or ``None`` when the law has no such parameter.
+
+        A law with an optional parameter (the normal's bounds) overrides
+        this. For every other law a ``None`` anywhere in an order keeps its
+        one meaning, the inactive-order marker.
+        """
+        return None
+
     def to_bkd_law(self, param):
         """Return the backend law dict, parametrized by ``param``
         (a float or a PyCATSHOO parameter variable, or a tuple of them in
@@ -293,7 +303,10 @@ class ModeLawNormal(_ModeLawBase):
 
     ``low`` and ``high`` are optional. Left out, or ``None`` on an active
     order of their vector, ``low`` is 0 (a delay is never negative) and
-    ``high`` is no upper bound, which :meth:`values` carries as ``+inf``.
+    ``high`` is no upper bound. :meth:`values` keeps that absent bound
+    ``None``, so a declaration read back from a mode stays a document (no
+    ``Infinity``); the engine's parameter variable holds ``+inf``
+    (:meth:`absent_param_value`).
     Always active, like ``delay``; ``None`` on ``mu`` and ``sigma`` marks an
     inactive order.
     """
@@ -404,15 +417,12 @@ class ModeLawNormal(_ModeLawBase):
             if mu is None:
                 out.append((None, None, None, None))
             else:
-                out.append(
-                    (
-                        mu,
-                        sigma,
-                        0.0 if low is None else low,
-                        math.inf if high is None else high,
-                    )
-                )
+                out.append((mu, sigma, 0.0 if low is None else low, high))
         return out
+
+    def absent_param_value(self, index):
+        # Only the upper bound may be absent from an active order.
+        return math.inf if self.param_fields[index] == "high" else None
 
     def is_active_value(self, value):
         if isinstance(value, tuple):
