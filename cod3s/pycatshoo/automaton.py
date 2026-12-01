@@ -380,8 +380,12 @@ UNIFORM_LAW_NAME = "uniform"
 class _UniformDistLaw(pyc.IDistLaw):
     """User-defined PyCATSHOO law: delay drawn uniformly in [low, high].
 
-    PyCATSHOO ships no uniform law type; its public documentation (Getting
-    started, ``setDistLaw``) lets the user derive ``IDistLaw`` instead. The
+    PyCATSHOO's own uniform law type is absent from version 1.3.8.0. The
+    distributed 1.4.1.0 has one, which draws a date inside a window of
+    simulation dates, not a delay counted from the instant the transition is
+    armed (measured on that build). A delay is what this law means, so it
+    derives ``IDistLaw``, as the public documentation (Getting started,
+    ``setDistLaw``) lets the user do. The
     surface used here was measured on the distributed 1.4.1.0 build:
 
     * every parameter slot must be bound with ``setParameter`` before the
@@ -501,9 +505,11 @@ class _NormalDistLaw(pyc.IDistLaw):
     """User-defined PyCATSHOO law: delay drawn from a normal ``(mu, sigma)``
     truncated to ``[low, high]``.
 
-    PyCATSHOO ships no normal law type; its public documentation (Getting
-    started, ``setDistLaw``) lets the user derive ``IDistLaw`` instead, as
-    the uniform law above does. The truncation renormalises the density on
+    PyCATSHOO's own normal law type is absent from version 1.3.8.0, and the
+    one of the distributed 1.4.1.0 is bounded by simulation dates, as its
+    uniform law is (measured on that build). This law draws a delay, so it
+    derives ``IDistLaw`` as the uniform law above does (public documentation,
+    Getting started, ``setDistLaw``). The truncation renormalises the density on
     the interval. An absent upper bound is carried as ``+inf``.
 
     The draw inverts the distribution function on one uniform draw of the
