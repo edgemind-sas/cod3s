@@ -9,6 +9,7 @@ parameter variables come in fours (``occ_mu``, ``occ_sigma``, ``occ_low``,
 the closed form of the truncated normal.
 """
 
+import json
 import math
 import statistics
 
@@ -53,7 +54,7 @@ def pyc_session():
 
 class TestSpec:
     def test_scalar_values_carry_the_default_bounds(self):
-        assert ModeLawNormal(mu=10, sigma=2).values() == [(10, 2, 0.0, math.inf)]
+        assert ModeLawNormal(mu=10, sigma=2).values() == [(10, 2, 0.0, None)]
 
     def test_declared_bounds_are_kept(self):
         law = ModeLawNormal(mu=10, sigma=2, low=6, high=14)
@@ -71,7 +72,16 @@ class TestSpec:
 
     def test_a_bound_left_none_on_an_active_order_is_the_default(self):
         law = ModeLawNormal(mu=[10, 20], sigma=[2, 3], low=[None, 5], high=[14, None])
-        assert law.values() == [(10, 2, 0.0, 14), (20, 3, 5, math.inf)]
+        assert law.values() == [(10, 2, 0.0, 14), (20, 3, 5, None)]
+
+    def test_an_absent_upper_bound_stays_out_of_the_values(self):
+        """What a mode declares is read back into a document, which has no
+        ``Infinity``: the absent bound is ``None`` there, ``+inf`` only in
+        the engine's parameter variable."""
+        law = ModeLawNormal(mu=10, sigma=2)
+        json.dumps(law.values(), allow_nan=False)
+        assert law.absent_param_value(3) == math.inf
+        assert [law.absent_param_value(i) for i in range(3)] == [None, None, None]
 
     def test_wire_dict_parses(self):
         law = parse_mode_law({"cls": "normal", "mu": 10, "sigma": 2})
@@ -170,6 +180,22 @@ class TestConstruction:
         sigmas = {k: v for k, v in names.items() if k.startswith("occ_sigma")}
         assert sorted(mus.values()) == [10.0, 20.0]
         assert sorted(sigmas.values()) == [2.0, 3.0]
+
+    def test_explicit_parameters_read_an_absent_upper_bound(self, pyc_session):
+        """The vector a document carries beside the law: ``None`` in the
+        place of the upper bound is no bound, not an inactive order."""
+        PycSystem(name="NormExplicit")
+        Equipment("E1")
+        mode = ObjMode2S(
+            mode_name="m",
+            targets=["E1"],
+            occ_law={"cls": "normal", "mu": [10.0], "sigma": [2.0]},
+            occ_param=[(10.0, 2.0, 0.0, None)],
+            not_occ_law={"cls": "delay", "time": 1.0},
+            occ_effects={"working": False},
+        )
+        assert mode.variable("occ_high").value() == math.inf
+        assert "m" in mode.automata_d
 
     def test_inactive_order_builds_no_automaton(self, pyc_session):
         PycSystem(name="NormInactive")
