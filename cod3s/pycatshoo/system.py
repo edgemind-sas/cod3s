@@ -166,6 +166,42 @@ class PycMCSimulationParam(MCSimulationParam):
     )
 
 
+_PATTERN_SPECIALS = frozenset(".^$*+?{}[]|()")
+
+
+def _exact_name(pattern):
+    """The single name an anchored pattern can match, or None.
+
+    ``^Pump_01$`` names ``Pump_01``. An escaped special character is the
+    character itself (``^RE\\.XY$`` names ``RE.XY``). Anything a regular
+    expression would read as more than one literal string gives None: an
+    unescaped special character, a class shorthand such as ``\\d``, a missing
+    anchor. A name the engine would read as a pattern (leading ``#``) gives None
+    too.
+    """
+    if len(pattern) < 3 or pattern[0] != "^" or pattern[-1] != "$":
+        return None
+    body = pattern[1:-1]
+    name = []
+    index = 0
+    while index < len(body):
+        char = body[index]
+        if char == "\\":
+            index += 1
+            if index == len(body):
+                return None
+            char = body[index]
+            if char.isalnum() or char.isspace():
+                return None
+        elif char in _PATTERN_SPECIALS or char == "\n":
+            return None
+        name.append(char)
+        index += 1
+    if not name or name[0] == "#":
+        return None
+    return "".join(name)
+
+
 class PycSystem(pyc.CSystem):
     """A PyCATSHOO system class that manages components, indicators and simulation.
 
@@ -317,6 +353,20 @@ class PycSystem(pyc.CSystem):
                 if logger:
                     logger.debug("=> IGNORED")
 
+    def _components_matching(self, comp_pat):
+        """Components whose name matches ``comp_pat``, a regular expression.
+
+        A pattern that names exactly one component (``^name$``, with nothing
+        but literal characters between the anchors) is asked by name. The
+        engine then answers without testing the pattern on every component of
+        the system, which is what an indicator per component otherwise pays:
+        as many pattern tests as components, for each indicator.
+        """
+        name = _exact_name(comp_pat)
+        if name is not None:
+            return self.components(name, "#.*")
+        return self.components("#" + comp_pat, "#.*")
+
     def add_indicator(self, **indic_specs):
         """Add attribute-based indicators to the system.
 
@@ -347,7 +397,7 @@ class PycSystem(pyc.CSystem):
         pyc_attr_list_name = get_pyc_attr_list_name(attr_type)
 
         indic_added_list = []
-        for comp in self.components("#" + comp_pat, "#.*"):
+        for comp in self._components_matching(comp_pat):
 
             attr_list = [
                 attr.basename()
@@ -416,7 +466,7 @@ class PycSystem(pyc.CSystem):
         measure_name = indic_specs.get("measure", "")
 
         indic_added_list = []
-        for comp in self.components("#" + comp_pat, "#.*"):
+        for comp in self._components_matching(comp_pat):
             var_list = [
                 var.basename()
                 for var in comp.variables()
@@ -482,7 +532,7 @@ class PycSystem(pyc.CSystem):
         measure_name = indic_specs.get("measure", "")
 
         indic_added_list = []
-        for comp in self.components("#" + comp_pat, "#.*"):
+        for comp in self._components_matching(comp_pat):
             state_list = [
                 state.basename()
                 for state in comp.states()
