@@ -4,6 +4,8 @@ import pydantic
 import typing
 import Pycatshoo as pyc
 from ..core import ObjCOD3S
+from ..specs.mode_law import std_normal_cdf as _std_normal_cdf
+from ..specs.mode_law import truncated_normal_mass as _truncated_normal_mass
 from ..utils import remove_key_from_dict
 
 # ANSI color codes
@@ -464,25 +466,6 @@ class UniformOccDistribution(PycOccurrenceDistribution):
 NORMAL_LAW_NAME = "normal"
 
 _STD_NORMAL = statistics.NormalDist()
-
-
-def _std_normal_cdf(x):
-    """Standard normal distribution function, exact in the lower tail
-    (``erfc`` keeps the digits ``1 + erf`` rounds away below about -8)."""
-    return 0.5 * math.erfc(-x / math.sqrt(2.0))
-
-
-def _truncated_normal_mass(mu, sigma, low, high):
-    """Probability a normal ``(mu, sigma)`` puts on ``[low, high]``.
-
-    Computed on the side of the mean where the interval sits, so an interval
-    far in the upper tail is not lost to the rounding of ``1 - cdf``.
-    """
-    a = (low - mu) / sigma
-    b = (high - mu) / sigma
-    if a > 0:
-        return _std_normal_cdf(-a) - _std_normal_cdf(-b)
-    return _std_normal_cdf(b) - _std_normal_cdf(a)
 
 
 def _truncated_normal_quantile(mu, sigma, low, high, u):

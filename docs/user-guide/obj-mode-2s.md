@@ -2,7 +2,7 @@
 
 `ObjMode2S` is the generic two-state mode engine of COD3S: a component
 with the logical states `occ` / `not_occ` where **each direction
-independently carries an `exp`, `delay`, `inst` or `uniform` law**
+independently carries an `exp`, `delay`, `inst`, `uniform` or `normal` law**
 (full 4×4 matrix). It is the engine behind the historical classes — `ObjFM`,
 `ObjFMExp`, `ObjFMDelay`, `ObjFMInst`, and `ObjEvent` are thin
 backward-compatible façades over it — and the recommended API for new
@@ -37,6 +37,7 @@ Laws are typed specs discriminated on `cls`:
 | `delay` | `time` | deterministic delay (time 0 is a valid delay) |
 | `inst` | `prob` in [0, 1] | one Bernoulli draw per rising edge of the guard (see below) |
 | `uniform` | `low`, `high` | delay drawn uniformly in [`low`, `high`] each time the direction arms (`low == high` is a fixed delay) |
+| `normal` | `mu`, `sigma`, optional `low`, `high` | delay drawn from the normal law (`mu`, `sigma`) truncated to [`low`, `high`] each time the direction arms; `low` is 0 and `high` no bound when left out |
 
 Each parameter accepts a scalar (single target) or a per-CC-order
 vector (strict length == number of targets, explicit `0` for inactive
@@ -45,7 +46,7 @@ orders — no silent padding). Parameter variables are created as
 `__{order}_o_{order_max}` CC suffix) and the laws are bound to them, so
 runtime overrides via `mode.variable(...).setValue(...)` work.
 
-The `uniform` law is the only one with two parameters: each order gets
+The `uniform` law has two parameters: each order gets
 two variables, `occ_low` and `occ_high`, and a vector form gives both
 bounds per order (`{"cls": "uniform", "low": [1, None], "high": [3,
 None]}`, `None` on both bounds for an inactive order). PyCATSHOO has no
@@ -54,6 +55,17 @@ the PyCATSHOO documentation allows, and draws from the system RNG, so
 seeded runs stay reproducible. In interactive simulation a uniform
 transition behaves like an exponential one: it is not given a date, the
 operator sets it.
+
+The `normal` law has four parameters, hence four variables per order:
+`occ_mu`, `occ_sigma`, `occ_low` and `occ_high`. The truncation
+renormalises: the delay follows the normal law conditioned on the
+interval, and no probability sits on a bound. `low` and `high` are
+optional, as a whole or on one order of their vector (`None`): `low` is
+then 0 and `high` no upper bound, which the variable `occ_high` holds as
+`+inf`. `None` on `mu` and `sigma` marks an inactive order. Refused when
+declared: `sigma <= 0`, a negative `low`, `high <= low`, an interval the
+law gives no probability to. Like the uniform law, it is a user law
+derived from `IDistLaw` and drawn from the system RNG.
 
 Common-cause combinations, the three behaviours (`internal`,
 `external`, `external_rep_indep`), state-based level clamps and

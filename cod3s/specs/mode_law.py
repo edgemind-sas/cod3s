@@ -9,8 +9,10 @@ through one of the typed specs below, discriminated on ``cls``:
 * :class:`ModeLawInst` — instantaneous Bernoulli draw per rising edge of
   the composite guard (``prob``), with the anti-Zeno parked micro-state
   machinery built by the engine;
-* :class:`ModeLawUniform` — delay drawn uniformly in ``[low, high]``, the
-  only law with two parameters per CC order.
+* :class:`ModeLawUniform` — delay drawn uniformly in ``[low, high]``, two
+  parameters per CC order;
+* :class:`ModeLawNormal` — delay drawn from a normal law truncated to
+  ``[low, high]`` by renormalisation, four parameters per CC order.
 
 Each parameter accepts a scalar or a per-CC-order vector. The specs stay
 deliberately dumb about common-cause combinatorics: vector-length
@@ -27,6 +29,7 @@ field-compatible (same ``cls`` tags, same parameter names); the schema
 subset is pinned by ``tests/pyc_obj/test_mode_law.py``.
 """
 
+import math
 import typing
 
 import pydantic
@@ -53,6 +56,25 @@ def ensure_non_negative(value, what):
     return value
 
 
+def std_normal_cdf(x):
+    """Standard normal distribution function, exact in the lower tail
+    (``erfc`` keeps the digits ``1 + erf`` rounds away below about -8)."""
+    return 0.5 * math.erfc(-x / math.sqrt(2.0))
+
+
+def truncated_normal_mass(mu, sigma, low, high):
+    """Probability a normal ``(mu, sigma)`` puts on ``[low, high]``.
+
+    Computed on the side of the mean where the interval sits, so an interval
+    far in the upper tail is not lost to the rounding of ``1 - cdf``.
+    """
+    a = (low - mu) / sigma
+    b = (high - mu) / sigma
+    if a > 0:
+        return std_normal_cdf(-a) - std_normal_cdf(-b)
+    return std_normal_cdf(b) - std_normal_cdf(a)
+
+
 class _ModeLawBase(pydantic.BaseModel):
     """Common surface of the law specs.
 
@@ -67,7 +89,8 @@ class _ModeLawBase(pydantic.BaseModel):
     param_field: typing.ClassVar[str]
 
     #: Every law parameter field, in engine order. One entry for every law
-    #: but the uniform, which carries ``("low", "high")``.
+    #: but the uniform, which carries ``("low", "high")``, and the normal,
+    #: which carries ``("mu", "sigma", "low", "high")``.
     param_fields: typing.ClassVar[typing.Tuple[str, ...]]
 
     def __init_subclass__(cls, **kwargs):
@@ -257,8 +280,148 @@ class ModeLawUniform(_ModeLawBase):
         return value is not None
 
 
+class ModeLawNormal(_ModeLawBase):
+    """Delay drawn from a normal law truncated to ``[low, high]`` each time
+    the direction arms.
+
+    The truncation renormalises: the delay follows the normal ``(mu,
+    sigma)`` conditioned on the interval, and no probability sits on a
+    bound. Four parameters per CC order, so :meth:`values` yields ``(mu,
+    sigma, low, high)`` tuples and the engine builds four parameter
+    variables per order (``<direction>_mu``, ``<direction>_sigma``,
+    ``<direction>_low``, ``<direction>_high``).
+
+    ``low`` and ``high`` are optional. Left out, or ``None`` on an active
+    order of their vector, ``low`` is 0 (a delay is never negative) and
+    ``high`` is no upper bound, which :meth:`values` carries as ``+inf``.
+    Always active, like ``delay``; ``None`` on ``mu`` and ``sigma`` marks an
+    inactive order.
+    """
+
+    param_field: typing.ClassVar[str] = "mu"
+    param_fields: typing.ClassVar[typing.Tuple[str, ...]] = (
+        "mu",
+        "sigma",
+        "low",
+        "high",
+    )
+
+    cls: typing.Literal["normal"] = "normal"
+    mu: float | list[float | None] = pydantic.Field(
+        ...,
+        description=(
+            "Mean of the untruncated normal. A list is the per-CC-order "
+            "vector (strict length == number of targets)."
+        ),
+    )
+    sigma: float | list[float | None] = pydantic.Field(
+        ...,
+        description=(
+            "Standard deviation of the untruncated normal (> 0), same "
+            "shape as ``mu``."
+        ),
+    )
+    low: float | list[float | None] | None = pydantic.Field(
+        None,
+        description=(
+            "Lower bound of the delay (>= 0), same shape as ``mu``. "
+            "Absent or None: 0."
+        ),
+    )
+    high: float | list[float | None] | None = pydantic.Field(
+        None,
+        description=(
+            "Upper bound of the delay (> low), same shape as ``mu``. "
+            "Absent or None: no upper bound."
+        ),
+    )
+
+    def _columns(self):
+        """The four parameters as per-order lists of equal length."""
+        vector = isinstance(self.mu, list)
+        mus = self.mu if vector else [self.mu]
+        columns = [mus]
+        for name in ("sigma", "low", "high"):
+            raw = getattr(self, name)
+            if raw is None and name != "sigma":
+                columns.append([None] * len(mus))
+                continue
+            if isinstance(raw, list) != vector or (vector and len(raw) != len(mus)):
+                raise ValueError(
+                    f"normal law {name} must have the shape of mu "
+                    f"(got mu={self.mu!r}, {name}={raw!r})."
+                )
+            columns.append(raw if vector else [raw])
+        return columns
+
+    @pydantic.model_validator(mode="after")
+    def _well_posed(self):
+        for k, (mu, sigma, low, high) in enumerate(zip(*self._columns()), start=1):
+            if (mu is None) != (sigma is None):
+                raise ValueError(
+                    f"normal law order {k}: mu and sigma must both be set or "
+                    f"both be None (got mu={mu!r}, sigma={sigma!r})."
+                )
+            if mu is None:
+                if low is not None or high is not None:
+                    raise ValueError(
+                        f"normal law order {k}: an inactive order (mu and "
+                        f"sigma None) carries no bound (got low={low!r}, "
+                        f"high={high!r})."
+                    )
+                continue
+            for name, value in (("mu", mu), ("sigma", sigma), ("low", low)):
+                if value is not None and not math.isfinite(value):
+                    raise ValueError(
+                        f"normal law order {k}: {name} must be finite, got {value}."
+                    )
+            if sigma <= 0:
+                raise ValueError(
+                    f"normal law order {k}: sigma must be > 0, got {sigma}."
+                )
+            low = 0.0 if low is None else low
+            if low < 0:
+                raise ValueError(
+                    f"normal law order {k}: low must be >= 0, got {low} "
+                    f"(a delay is never negative)."
+                )
+            if high is not None and (math.isnan(high) or high <= low):
+                raise ValueError(
+                    f"normal law order {k}: high must be > low "
+                    f"(got low={low}, high={high})."
+                )
+            bound = math.inf if high is None else high
+            if truncated_normal_mass(mu, sigma, low, bound) <= 0.0:
+                raise ValueError(
+                    f"normal law order {k}: the law (mu={mu}, sigma={sigma}) "
+                    f"puts no probability on [{low}, {bound}]."
+                )
+        return self
+
+    def values(self):
+        out = []
+        for mu, sigma, low, high in zip(*self._columns()):
+            if mu is None:
+                out.append((None, None, None, None))
+            else:
+                out.append(
+                    (
+                        mu,
+                        sigma,
+                        0.0 if low is None else low,
+                        math.inf if high is None else high,
+                    )
+                )
+        return out
+
+    def is_active_value(self, value):
+        if isinstance(value, tuple):
+            value = value[0]
+        return value is not None
+
+
 ModeLaw = typing.Annotated[
-    typing.Union[ModeLawExp, ModeLawDelay, ModeLawInst, ModeLawUniform],
+    typing.Union[ModeLawExp, ModeLawDelay, ModeLawInst, ModeLawUniform, ModeLawNormal],
     pydantic.Field(discriminator="cls"),
 ]
 
@@ -273,7 +436,10 @@ def parse_mode_law(value, what="law"):
     Raises a clear ``ValueError`` on unknown ``cls`` tags or malformed
     dicts instead of letting pydantic's raw error surface unlabelled.
     """
-    if isinstance(value, (ModeLawExp, ModeLawDelay, ModeLawInst, ModeLawUniform)):
+    if isinstance(
+        value,
+        (ModeLawExp, ModeLawDelay, ModeLawInst, ModeLawUniform, ModeLawNormal),
+    ):
         return value
     if isinstance(value, dict):
         try:
@@ -283,5 +449,5 @@ def parse_mode_law(value, what="law"):
     raise ValueError(
         f"Invalid {what} specification {value!r}: expected a ModeLaw "
         f"spec or a dict with a 'cls' tag in ('exp', 'delay', 'inst', "
-        f"'uniform')."
+        f"'uniform', 'normal')."
     )

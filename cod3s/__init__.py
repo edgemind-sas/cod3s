@@ -8,6 +8,7 @@ from .pycatshoo import (
     ModeLawDelay,
     ModeLawExp,
     ModeLawInst,
+    ModeLawNormal,
     ModeLawUniform,
     OrderFootprint,
     SeqEvent,
