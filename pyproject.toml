@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "cod3s"
 dynamic = ["version"]
-description = "COmplexe Dynamic Stochastic System Simulation librairy"
+description = "Component-Oriented Design for Stochastic System Simulation library"
 readme = "README.md"
 license = {text = "MIT"}
 authors = [
